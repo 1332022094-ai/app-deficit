@@ -1,346 +1,250 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
 import json
 from datetime import date, timedelta
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-import streamlit as st
-
+# ============ CONFIG ============
 ARCHIVO = Path("progreso.csv")
 CONFIG_FILE = Path("config.json")
+HOY = date.today()
+FECHA_INICIO = date(HOY.year, 1, 1)
+FECHA_FIN = date(HOY.year, 12, 31)
 KCAL_POR_KG_GRASA = 7700
-
-ACTIVIDAD_FACTORES = {
-    "Sedentario · poco o nada": 1.2,
-    "Ligero · 1 a 3 días por semana": 1.375,
-    "Moderado · 3 a 5 días por semana": 1.55,
-    "Activo · 6 a 7 días por semana": 1.725,
-    "Muy activo · trabajo físico y ejercicio": 1.9,
-}
-
-LEGACY_ACTIVIDAD = {
-    "Sedentario (poco o nada)": "Sedentario · poco o nada",
-    "Ligero (1-3 días/semana)": "Ligero · 1 a 3 días por semana",
-    "Moderado (3-5 días/semana)": "Moderado · 3 a 5 días por semana",
-    "Activo (6-7 días/semana)": "Activo · 6 a 7 días por semana",
-    "Muy activo (trabajo físico + ejercicio)": "Muy activo · trabajo físico y ejercicio",
-}
 
 CONFIG_DEFAULT = {
     "mantenimiento": 2200,
     "meta_diaria": 1300,
     "peso_meta": 80.0,
-    "sexo": "Masculino",
-    "edad": 30,
-    "altura_cm": 175.0,
-    "actividad": "Moderado · 3 a 5 días por semana",
+    "edad": 21,
+    "sexo": "Hombre",
+    "altura_cm": 173.0,
+    "peso_actual": 80.0,
+    "actividad": "Ligera (1.375)",
+    "usar_manual": False,
 }
 
-st.set_page_config(
-    page_title="Control de Progreso",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+st.set_page_config(page_title="Control de progreso", page_icon="📊", layout="wide")
 
-st.markdown(
-    """
-    <style>
+# ============ ESTILOS: PALETA EJECUTIVA NEUTRA ============
+st.markdown("""
+<style>
     :root {
-        --carbon: #111827;
-        --slate: #1f2937;
-        --emerald: #14533c;
-        --emerald-soft: #1b6b4e;
-        --mint-muted: #9ec5b5;
-        --bg: #f4f6f8;
-        --surface: #ffffff;
-        --text: #1f2937;
-        --muted: #64748b;
-        --border: #dde2e8;
+        --navy: #263746;
+        --slate: #526575;
+        --teal: #557C78;
+        --sand: #E9E4DA;
+        --paper: #F5F6F4;
+        --ink: #26333D;
+        --muted: #71808A;
+        --line: #DCE2E3;
     }
-
-    .stApp {
-        background-color: var(--bg);
-        color: var(--text);
+    .stApp { background: var(--paper); color: var(--ink); }
+    [data-testid="stHeader"] { background: rgba(245,246,244,.92); }
+    [data-testid="stSidebar"] { background: #EAEDEB; border-right: 1px solid var(--line); }
+    [data-testid="stSidebar"] * { color: var(--ink); }
+    .block-container { max-width: 1440px; padding-top: 2rem; padding-bottom: 3rem; }
+    h1, h2, h3 { color: var(--navy); font-weight: 650; letter-spacing: -.025em; }
+    h1 { font-size: 2.25rem; }
+    h2 { font-size: 1.55rem; }
+    h3 { font-size: 1.15rem; }
+    p, label, .stMarkdown { color: var(--ink); }
+    [data-testid="stMetric"] {
+        background: #FFFFFF; border: 1px solid var(--line);
+        border-radius: 12px; padding: 16px 18px;
+        box-shadow: 0 2px 8px rgba(38,55,70,.035);
     }
-
-    .block-container {
-        padding-top: 1.4rem;
-        padding-bottom: 2.5rem;
-        max-width: 1280px;
+    [data-testid="stMetricLabel"] { color: var(--muted); font-size: .82rem; }
+    [data-testid="stMetricValue"] { color: var(--navy); font-size: 1.65rem; font-weight: 700; }
+    [data-testid="stMetricDelta"] { font-size: .78rem; }
+    div[data-testid="stTabs"] button {
+        color: var(--slate); font-weight: 600; padding: .7rem 1rem;
     }
-
-    h1, h2, h3, h4 {
-        color: var(--carbon) !important;
-        font-weight: 600 !important;
-        letter-spacing: -0.015em;
+    div[data-testid="stTabs"] button[aria-selected="true"] {
+        color: var(--navy); border-bottom-color: var(--teal);
     }
-
-    h3 {
-        margin-top: 1.25rem !important;
-        font-size: 1.15rem !important;
+    div[data-testid="stForm"] {
+        background: #FFFFFF; border: 1px solid var(--line);
+        border-radius: 14px; padding: 1.2rem;
     }
-
-    [data-testid="stCaptionContainer"], .stCaption, small {
-        color: var(--muted) !important;
+    div[data-testid="stExpander"] {
+        background: #FFFFFF; border: 1px solid var(--line); border-radius: 10px;
     }
-
-    /* Menú superior minimalista */
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] {
-        display: flex;
-        flex-direction: row;
-        flex-wrap: wrap;
-        gap: 1.75rem;
-        border-bottom: 1px solid var(--border);
-        padding-bottom: 0;
-        margin-bottom: 1.4rem;
-        background: transparent;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label {
-        background: transparent !important;
-        border: none !important;
-        border-bottom: 2px solid transparent !important;
-        border-radius: 0 !important;
-        padding: 0.55rem 0.1rem !important;
-        margin: 0 !important;
-        cursor: pointer;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label > div:first-child {
-        display: none !important;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label p {
-        color: var(--muted) !important;
-        font-size: 0.9rem !important;
-        font-weight: 500 !important;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label:hover p {
-        color: var(--carbon) !important;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked),
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label:has([aria-checked="true"]) {
-        border-bottom: 2px solid var(--emerald) !important;
-    }
-
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) p,
-    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] > label:has([aria-checked="true"]) p {
-        color: var(--carbon) !important;
-        font-weight: 600 !important;
-    }
-
-    /* Sidebar */
-    [data-testid="stSidebar"] {
-        background-color: var(--surface);
-        border-right: 1px solid var(--border);
-    }
-
-    [data-testid="stSidebar"] h3 {
-        font-size: 0.74rem !important;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--muted) !important;
-        margin-top: 0.4rem !important;
-    }
-
-    /* Tarjetas métricas */
-    [data-testid="stMetric"],
-    [data-testid="metric-container"] {
-        background-color: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 0.95rem 1.15rem;
-        box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
-    }
-
-    [data-testid="stMetricValue"] {
-        color: var(--carbon) !important;
-        font-size: 1.45rem !important;
-        font-weight: 600 !important;
-    }
-
-    [data-testid="stMetricLabel"] {
-        color: var(--muted) !important;
-        font-size: 0.74rem !important;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        font-weight: 600 !important;
-    }
-
-    /* Botones y controles */
     .stButton > button, .stFormSubmitButton > button {
-        background-color: var(--carbon);
-        color: #ffffff;
-        border: 1px solid var(--carbon);
-        border-radius: 6px;
-        font-weight: 500;
-        padding: 0.48rem 1.25rem;
+        background: var(--navy); color: #FFFFFF; border: 1px solid var(--navy);
+        border-radius: 8px; font-weight: 600; min-height: 2.6rem;
     }
-
     .stButton > button:hover, .stFormSubmitButton > button:hover {
-        background-color: var(--emerald);
-        border-color: var(--emerald);
-        color: #ffffff;
+        background: var(--teal); color: #FFFFFF; border-color: var(--teal);
     }
-
-    .stProgress > div > div > div > div,
-    [data-testid="stProgressBar"] > div > div,
-    .stProgress div[role="progressbar"] > div {
-        background-color: var(--emerald) !important;
+    div[data-baseweb="input"] input, div[data-baseweb="select"] > div {
+        background: #FFFFFF; border-color: var(--line); border-radius: 8px;
     }
-
-    hr {
-        border-color: var(--border) !important;
+    [data-testid="stDataFrame"], [data-testid="stTable"] {
+        border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
     }
-
-    [data-testid="stDataFrame"] {
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        overflow: hidden;
+    hr { border-color: var(--line); }
+    .eyebrow { color: var(--teal); font-size: .76rem; font-weight: 750;
+               letter-spacing: .12em; text-transform: uppercase; }
+    .hero {
+        background: linear-gradient(115deg, #263746 0%, #405A68 68%, #557C78 100%);
+        border-radius: 16px; padding: 1.5rem 1.8rem; color: #FFFFFF;
+        margin-bottom: 1.25rem;
     }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+    .hero h1, .hero p, .hero span { color: #FFFFFF !important; }
+    .hero p { opacity: .84; margin-bottom: 0; }
+    .formula-card {
+        background: #E9EFED; border-left: 4px solid #557C78;
+        padding: 1rem 1.2rem; border-radius: 8px; color: #263746;
+    }
+    .small-note { color: #71808A; font-size: .85rem; }
+</style>
+""", unsafe_allow_html=True)
 
-
+# ============ PERSISTENCIA CSV ============
 def cargar_datos() -> pd.DataFrame:
-    columnas = ["fecha", "peso_kg", "kcal_ingeridas"]
     if ARCHIVO.exists():
         try:
-            df = pd.read_csv(ARCHIVO)
-            if set(columnas).issubset(df.columns):
+            df = pd.read_csv(ARCHIVO, parse_dates=["fecha"])
+            if "fecha" in df.columns:
                 df["fecha"] = pd.to_datetime(df["fecha"]).dt.date
-                return df[columnas]
-        except Exception as exc:
-            st.error(f"Error al leer {ARCHIVO}: {exc}")
-    return pd.DataFrame(columns=columnas)
+            return df
+        except Exception as e:
+            st.error(f"No se pudo leer {ARCHIVO}: {e}. Se trabaja con datos vacíos.")
+    return pd.DataFrame(columns=["fecha", "peso_kg", "kcal_ingeridas"])
 
-
-def guardar_datos(df: pd.DataFrame) -> None:
+def guardar_datos(df: pd.DataFrame):
     df = df.sort_values("fecha").drop_duplicates(subset=["fecha"], keep="last")
     df.to_csv(ARCHIVO, index=False)
 
-
+# ============ PERSISTENCIA CONFIG ============
 def cargar_config() -> dict:
     if CONFIG_FILE.exists():
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as fh:
-                cfg = {**CONFIG_DEFAULT, **json.load(fh)}
-            if cfg.get("actividad") in LEGACY_ACTIVIDAD:
-                cfg["actividad"] = LEGACY_ACTIVIDAD[cfg["actividad"]]
-            return cfg
+                cfg = json.load(fh)
+            return {**CONFIG_DEFAULT, **cfg}
         except Exception:
             return dict(CONFIG_DEFAULT)
     return dict(CONFIG_DEFAULT)
 
-
-def guardar_config(cfg: dict) -> None:
+def guardar_config(cfg: dict):
     try:
         with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
             json.dump(cfg, fh, indent=2, ensure_ascii=False)
-    except Exception as exc:
-        st.warning(f"No se pudo guardar la configuración: {exc}")
+    except Exception:
+        pass
 
+# ============ ECUACIÓN DE MANTENIMIENTO ============
+FACTORES_ACTIVIDAD = {
+    "Sedentaria (1.20)": 1.20,
+    "Ligera (1.375)": 1.375,
+    "Moderada (1.55)": 1.55,
+    "Alta (1.725)": 1.725,
+    "Muy alta (1.90)": 1.90,
+}
 
-hoy = date.today()
-fecha_inicio = date(hoy.year, 1, 1)
-fecha_fin = date(hoy.year, 12, 10)
+def calcular_mantenimiento(edad, sexo, altura_cm, peso_kg, actividad):
+    # Mifflin-St Jeor: estima metabolismo basal (kcal/día).
+    ajuste = 5 if sexo == "Hombre" else -161
+    tmb = (10 * peso_kg) + (6.25 * altura_cm) - (5 * edad) + ajuste
+    factor = FACTORES_ACTIVIDAD[actividad]
+    return tmb, tmb * factor
 
+# ============ CARGA ============
 df = cargar_datos()
 cfg = cargar_config()
 
+# ============ SIDEBAR ============
 with st.sidebar:
-    st.markdown("### Parámetros")
+    st.markdown("## Configuración")
+    st.caption("Perfil energético y objetivos")
 
-    mantenimiento = st.number_input(
-        "Mantenimiento asumido en kcal/día",
-        min_value=1000,
-        max_value=5000,
-        step=50,
-        value=int(cfg["mantenimiento"]),
-        key="sb_mant",
+    with st.expander("Datos para calcular mantenimiento", expanded=True):
+        edad = st.number_input("Edad (años)", min_value=15, max_value=100,
+                               value=int(cfg["edad"]), step=1)
+        sexo = st.selectbox("Sexo usado por la ecuación",
+                            ["Hombre", "Mujer"],
+                            index=["Hombre", "Mujer"].index(cfg["sexo"]))
+        altura_cm = st.number_input("Estatura (cm)", min_value=120.0, max_value=230.0,
+                                    value=float(cfg["altura_cm"]), step=0.5)
+        peso_actual = st.number_input("Peso actual (kg)", min_value=30.0, max_value=250.0,
+                                      value=float(cfg["peso_actual"]), step=0.1, format="%.1f")
+        actividad = st.selectbox(
+            "Nivel de actividad",
+            list(FACTORES_ACTIVIDAD.keys()),
+            index=list(FACTORES_ACTIVIDAD).index(cfg["actividad"]),
+            help="Incluye el movimiento diario y el entrenamiento. Elige el nivel que mejor represente tu semana habitual."
+        )
+
+    tmb_calculada, mantenimiento_calculado = calcular_mantenimiento(
+        edad, sexo, altura_cm, peso_actual, actividad
     )
+    usar_manual = st.toggle("Usar mantenimiento manual", value=bool(cfg["usar_manual"]))
+    if usar_manual:
+        mantenimiento = st.number_input(
+            "Mantenimiento manual (kcal/día)", min_value=1000, max_value=5000,
+            step=25, value=int(cfg["mantenimiento"])
+        )
+    else:
+        mantenimiento = int(round(mantenimiento_calculado / 10) * 10)
+        st.metric("Mantenimiento calculado", f"{mantenimiento:,} kcal/día")
+        st.caption(f"Metabolismo basal: {tmb_calculada:,.0f} kcal/día · Factor: {FACTORES_ACTIVIDAD[actividad]:.3f}")
+
     meta_diaria = st.number_input(
-        "Meta diaria en kcal/día",
-        min_value=800,
-        max_value=5000,
-        step=50,
-        value=int(cfg["meta_diaria"]),
-        key="sb_meta",
+        "Meta diaria (kcal)", min_value=800, max_value=5000, step=25,
+        value=int(cfg["meta_diaria"])
     )
     peso_meta = st.number_input(
-        "Peso meta en kg",
-        min_value=30.0,
-        max_value=250.0,
-        step=0.1,
-        format="%.1f",
-        value=float(cfg["peso_meta"]),
-        key="sb_peso_meta",
+        "Peso objetivo (kg)", min_value=30.0, max_value=250.0,
+        step=0.1, format="%.1f", value=float(cfg["peso_meta"])
     )
 
-    cambios_sb = {}
-    if mantenimiento != cfg["mantenimiento"]:
-        cambios_sb["mantenimiento"] = mantenimiento
-    if meta_diaria != cfg["meta_diaria"]:
-        cambios_sb["meta_diaria"] = meta_diaria
-    if abs(peso_meta - cfg["peso_meta"]) > 1e-9:
-        cambios_sb["peso_meta"] = peso_meta
-    if cambios_sb:
-        cfg.update(cambios_sb)
-        guardar_config(cfg)
+    nueva_cfg = {
+        "mantenimiento": int(mantenimiento), "meta_diaria": int(meta_diaria),
+        "peso_meta": float(peso_meta), "edad": int(edad), "sexo": sexo,
+        "altura_cm": float(altura_cm), "peso_actual": float(peso_actual),
+        "actividad": actividad, "usar_manual": bool(usar_manual)
+    }
+    if any(nueva_cfg.get(k) != cfg.get(k) for k in nueva_cfg):
+        guardar_config(nueva_cfg)
+        cfg = nueva_cfg
 
-    st.caption(f"Déficit objetivo: {mantenimiento - meta_diaria} kcal/día")
-
+    st.caption(f"Déficit configurado: {mantenimiento - meta_diaria:,} kcal/día.")
     st.divider()
-    st.markdown("### Rango de consulta")
-    desde_def = min(max(hoy - timedelta(days=14), fecha_inicio), fecha_fin)
-    desde = st.date_input(
-        "Desde",
-        value=desde_def,
-        min_value=fecha_inicio,
-        max_value=fecha_fin,
-        key="desde",
-    )
-    hasta = st.date_input(
-        "Hasta",
-        value=min(hoy, fecha_fin),
-        min_value=fecha_inicio,
-        max_value=fecha_fin,
-        key="hasta",
-    )
+    st.markdown("### Periodo de análisis")
+    desde_def = min(max(HOY - timedelta(days=1), FECHA_INICIO), FECHA_FIN)
+    desde = st.date_input("Desde", value=desde_def,
+                          min_value=FECHA_INICIO, max_value=FECHA_FIN, key="desde")
+    hasta = st.date_input("Hasta", value=min(HOY, FECHA_FIN),
+                          min_value=FECHA_INICIO, max_value=FECHA_FIN, key="hasta")
 
     st.divider()
     with st.expander("Eliminar registro"):
         if len(df) > 0:
             fechas = sorted(df["fecha"].unique(), reverse=True)
-            f_borrar = st.selectbox(
-                "Fecha",
-                fechas,
-                format_func=lambda d: d.strftime("%d/%m/%Y"),
-            )
-            if st.button("Confirmar eliminación", use_container_width=True):
+            f_borrar = st.selectbox("Fecha", fechas,
+                                    format_func=lambda d: d.strftime("%d/%m/%Y"))
+            if st.button("Eliminar registro", use_container_width=True):
                 df = df[df["fecha"] != f_borrar]
                 guardar_datos(df)
                 st.success("Registro eliminado.")
                 st.rerun()
         else:
-            st.caption("Sin registros guardados.")
+            st.write("No hay registros.")
 
-if hoy > fecha_fin:
+# ============ AVISO DE PERIODO ============
+if HOY > FECHA_FIN:
     st.warning(
-        f"El periodo cerró el {fecha_fin.strftime('%d/%m/%Y')}. "
-        f"Actualizá la fecha de cierre para iniciar un nuevo ciclo."
+        f"El periodo cerró el {FECHA_FIN.strftime('%d/%m/%Y')}. "
+        f"Ajustá FECHA_FIN en el código para empezar un nuevo periodo."
     )
 
-if desde > hasta:
-    st.error("La fecha inicial no puede ser posterior a la fecha final.")
-    vista = df.iloc[0:0]
-else:
-    vista = df[(df["fecha"] >= desde) & (df["fecha"] <= hasta)].sort_values("fecha")
+# ============ VISTA FILTRADA ============
+vista = df[(df["fecha"] >= desde) & (df["fecha"] <= hasta)].sort_values("fecha")
 
+# ============ CÁLCULOS GLOBALES ============
 deficit_diario = mantenimiento - meta_diaria
 hay_datos = len(vista) > 0
 
@@ -356,125 +260,79 @@ if hay_datos:
     dias_en_meta = int((vista["kcal_ingeridas"] <= meta_diaria).sum())
     adherencia = dias_en_meta / dias * 100
 
+# ============ HEADER ============
 st.markdown(
-    f"""
-    <div style="
-        background: linear-gradient(120deg, #111827 0%, #1f2937 65%, #14533c 100%);
-        padding: 1.45rem 1.85rem;
-        border-radius: 10px;
-        margin-bottom: 1.1rem;
-        border-left: 4px solid #1b6b4e;
-    ">
-        <h1 style="color:#ffffff !important; margin:0; font-size:1.6rem; font-weight:600;">
-            Control de Progreso
-        </h1>
-        <p style="color:#cbd5e1; margin:0.4rem 0 0 0; font-size:0.84rem;">
-            Periodo {fecha_inicio.strftime('%d/%m/%Y')} al {fecha_fin.strftime('%d/%m/%Y')}
-            &nbsp;·&nbsp; Mantenimiento {mantenimiento} kcal
-            &nbsp;·&nbsp; Meta {meta_diaria} kcal
-            &nbsp;·&nbsp; Déficit {deficit_diario} kcal/día
-        </p>
-    </div>
-    """,
-    unsafe_allow_html=True,
+    f"<div class='hero'><div class='eyebrow'>Panel personal · seguimiento energético</div>"
+    f"<h1>Control de progreso</h1>"
+    f"<p>Periodo {FECHA_INICIO.strftime('%d/%m/%Y')} — {FECHA_FIN.strftime('%d/%m/%Y')} "
+    f"&nbsp; | &nbsp; Mantenimiento {mantenimiento:,} kcal/día "
+    f"&nbsp; | &nbsp; Objetivo {meta_diaria:,} kcal/día</p></div>",
+    unsafe_allow_html=True
 )
 
-secciones = [
-    "Registrar",
-    "Resumen",
-    "Proyección",
-    "Mantenimiento real",
-    "Evolución",
-    "Detalle",
-]
-seccion = st.radio(
-    "Navegación",
-    secciones,
-    horizontal=True,
-    label_visibility="collapsed",
-    key="nav_principal",
-)
+# ============ TABS ============
+tabs = st.tabs([
+    "Registrar", "Resumen", "Proyección",
+    "Mantenimiento real", "Evolución", "Detalle",
+])
 
-if seccion == "Registrar":
+# --- TAB 0: Registrar ---
+with tabs[0]:
     st.subheader("Nuevo registro")
     with st.form("registro", clear_on_submit=False):
         c1, c2, c3 = st.columns(3)
         with c1:
-            valor_inicial = min(hoy, fecha_fin)
-            f = st.date_input(
-                "Fecha",
-                value=valor_inicial,
-                min_value=fecha_inicio,
-                max_value=fecha_fin,
-            )
+            valor_inicial = min(HOY, FECHA_FIN)
+            f = st.date_input("Fecha", value=valor_inicial,
+                              min_value=FECHA_INICIO, max_value=FECHA_FIN)
         with c2:
-            peso = st.number_input(
-                "Peso en ayunas en kg",
-                min_value=30.0,
-                max_value=250.0,
-                step=0.1,
-                format="%.1f",
-            )
+            peso = st.number_input("Peso en ayunas (kg)", min_value=30.0, max_value=250.0,
+                                   step=0.1, format="%.1f")
         with c3:
-            kcal = st.number_input(
-                "Ingesta del día en kcal",
-                min_value=0,
-                max_value=10000,
-                step=50,
-                value=meta_diaria,
-            )
-        enviado = st.form_submit_button("Guardar registro")
+            kcal = st.number_input("Ingesta del día (kcal)", min_value=0, max_value=10000,
+                                   step=50, value=meta_diaria)
+        enviado = st.form_submit_button("Guardar")
 
     if enviado:
         nuevo = pd.DataFrame([{"fecha": f, "peso_kg": peso, "kcal_ingeridas": kcal}])
         df = pd.concat([df, nuevo], ignore_index=True)
         guardar_datos(df)
-        st.success(f"Guardado: {f.strftime('%d/%m/%Y')} · {peso:.1f} kg · {kcal} kcal")
+        st.success(f"Registro guardado — {f.strftime('%d/%m/%Y')} · {peso} kg · {kcal} kcal")
         st.rerun()
 
-elif seccion == "Resumen":
+# --- TAB 1: Resumen ---
+with tabs[1]:
     st.subheader("Resumen del rango")
     if hay_datos:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Días registrados", f"{dias}")
-        m2.metric(
-            "Último peso",
-            f"{peso_fin:.1f} kg",
-            f"{perdida_real:+.1f} kg en el rango",
-        )
-        m3.metric(
-            "Pérdida teórica",
-            f"{perdida_teorica_kg:.2f} kg",
-            f"déficit {deficit_diario} kcal/día",
-        )
-        m4.metric(
-            "Adherencia",
-            f"{adherencia:.0f} %",
-            f"{dias_en_meta} de {dias} días",
-        )
+        m2.metric("Peso último registro", f"{peso_fin:.1f} kg",
+                  f"{perdida_real:+.1f} kg desde inicio del rango")
+        m3.metric("Pérdida teórica esperada", f"{perdida_teorica_kg:.2f} kg",
+                  f"déficit {deficit_diario} kcal/día")
+        m4.metric("Adherencia a la meta", f"{adherencia:.0f} %",
+                  f"{dias_en_meta}/{dias} días")
 
         st.markdown("")
         n1, n2, n3, n4 = st.columns(4)
         n1.metric("Peso inicial del rango", f"{peso_ini:.1f} kg")
-        n2.metric(
-            "Ingesta promedio",
-            f"{promedio_kcal:.0f} kcal",
-            f"déficit medio {promedio_deficit:.0f} kcal/día",
-        )
-        n3.metric("Desvío frente a teoría", f"{diff_vs_teorica:+.2f} kg", "real menos teórica")
-        prox = fecha_fin - vista.iloc[-1]["fecha"]
-        n4.metric("Días hasta cierre", f"{max(0, prox.days)}")
+        n2.metric("Ingesta promedio", f"{promedio_kcal:.0f} kcal",
+                  f"déficit medio {promedio_deficit:.0f} kcal/día")
+        n3.metric("Desvío vs teoría", f"{diff_vs_teorica:+.2f} kg", "real − teórica")
+        prox = FECHA_FIN - vista.iloc[-1]["fecha"]
+        n4.metric("Días hasta cierre", f"{prox.days}")
 
+        # Barra de progreso hacia peso meta (usando historial completo)
         st.divider()
-        st.markdown("#### Avance hacia peso meta")
+        st.markdown("#### Progreso hacia peso meta")
         df_ord = df.sort_values("fecha")
         peso_hist_ini = df_ord.iloc[0]["peso_kg"]
         peso_hist_act = df_ord.iloc[-1]["peso_kg"]
 
         if peso_hist_ini <= peso_meta:
             st.caption(
-                f"El peso inicial de {peso_hist_ini:.1f} kg ya se ubicaba en o por debajo "
-                f"de la meta de {peso_meta:.1f} kg."
+                f"Tu peso inicial ({peso_hist_ini:.1f} kg) ya estaba en o bajo "
+                f"la meta de {peso_meta:.1f} kg."
             )
         else:
             total_por_perder = peso_hist_ini - peso_meta
@@ -482,53 +340,50 @@ elif seccion == "Resumen":
             avance = max(0.0, min(1.0, perdido / total_por_perder))
             st.progress(avance)
             st.caption(
-                f"{avance * 100:.1f} % completado · "
-                f"{perdido:.1f} kg reducidos de {total_por_perder:.1f} kg objetivo · "
-                f"restan {max(0.0, peso_hist_act - peso_meta):.1f} kg"
+                f"{avance*100:.1f} % completado  ·  "
+                f"{perdido:.1f} kg perdidos de {total_por_perder:.1f} kg objetivo  ·  "
+                f"faltan {max(0.0, peso_hist_act - peso_meta):.1f} kg"
             )
 
+        st.divider()
         faltante = peso_fin - peso_meta
         if faltante > 0:
-            st.caption(
-                f"Distancia a la meta desde el último registro del rango: {faltante:.1f} kg."
-            )
+            st.caption(f"Faltante para llegar a {peso_meta:.1f} kg: {faltante:.1f} kg desde el último registro del rango.")
         else:
-            st.caption(f"Meta de {peso_meta:.1f} kg alcanzada.")
+            st.caption(f"Peso meta de {peso_meta:.1f} kg alcanzado o superado.")
+
+        st.caption(
+            f"Fórmula aplicada: ({mantenimiento} − {meta_diaria}) × {dias} días ÷ "
+            f"{KCAL_POR_KG_GRASA} kcal/kg ≈ {perdida_teorica_kg:.2f} kg de grasa teórica."
+        )
     else:
         st.info("Sin registros en el rango seleccionado.")
 
-elif seccion == "Proyección":
+# --- TAB 2: Proyección ---
+with tabs[2]:
     st.subheader("Proyección al cierre")
     if len(vista) >= 2:
         ultimo = vista.iloc[-1]
-        dias_restantes = max(0, (fecha_fin - ultimo["fecha"]).days)
+        dias_restantes = max(0, (FECHA_FIN - ultimo["fecha"]).days)
         perdida_proyectada = deficit_diario * dias_restantes / KCAL_POR_KG_GRASA
         peso_proyectado = ultimo["peso_kg"] - perdida_proyectada
-        fecha_cierre_corta = fecha_fin.strftime("%d/%m")
 
         p1, p2, p3 = st.columns(3)
         p1.metric("Días restantes", f"{dias_restantes}")
-        p2.metric(
-            "Pérdida proyectada restante",
-            f"{perdida_proyectada:.2f} kg",
-            f"a {meta_diaria} kcal/día",
-        )
-        p3.metric(
-            f"Peso estimado al {fecha_cierre_corta}",
-            f"{peso_proyectado:.1f} kg",
-            f"{peso_proyectado - ultimo['peso_kg']:+.1f} kg desde último registro",
-        )
+        p2.metric("Pérdida proyectada restante", f"{perdida_proyectada:.2f} kg",
+                  f"manteniendo {meta_diaria} kcal/día")
+        p3.metric("Peso estimado al 10/12", f"{peso_proyectado:.1f} kg",
+                  f"{peso_proyectado - ultimo['peso_kg']:+.1f} kg desde hoy")
 
-        dias_calendario = max(1, (vista.iloc[-1]["fecha"] - vista.iloc[0]["fecha"]).days)
-        ritmo_semanal = perdida_real / dias_calendario * 7
-        ritmo_objetivo = deficit_diario * 7 / KCAL_POR_KG_GRASA
-        st.caption(
-            f"Ritmo semanal observado: {ritmo_semanal:+.2f} kg · "
-            f"Ritmo semanal objetivo: {ritmo_objetivo:+.2f} kg"
-        )
+        if dias_restantes > 0:
+            ritmo_actual = perdida_real / dias if dias > 0 else 0
+            st.caption(
+                f"Ritmo observado en el rango: {ritmo_actual*7:+.2f} kg/semana  ·  "
+                f"Ritmo teórico objetivo: {deficit_diario*7/KCAL_POR_KG_GRASA:+.2f} kg/semana"
+            )
 
         st.divider()
-        st.markdown("#### Comparativa de escenarios")
+        st.markdown("#### Peso meta vs. proyección según tu promedio real")
 
         deficit_real_medio = mantenimiento - promedio_kcal
         perdida_por_promedio = deficit_real_medio * dias_restantes / KCAL_POR_KG_GRASA
@@ -537,172 +392,103 @@ elif seccion == "Proyección":
         peso_proy_meta = ultimo["peso_kg"] - perdida_por_meta
 
         g1, g2, g3, g4 = st.columns(4)
-        g1.metric("Peso meta", f"{peso_meta:.1f} kg")
-        g2.metric(
-            "Con promedio real",
-            f"{peso_proy_promedio:.1f} kg",
-            f"ingesta {promedio_kcal:.0f} kcal/día",
-        )
-        g3.metric(
-            "Con meta diaria",
-            f"{peso_proy_meta:.1f} kg",
-            f"ingesta {meta_diaria} kcal/día",
-        )
-        g4.metric(
-            "Brecha frente a meta",
-            f"{peso_proy_promedio - peso_meta:+.1f} kg",
-            "diferencia proyectada",
-            delta_color="inverse",
-        )
+        g1.metric("Tu peso meta", f"{peso_meta:.1f} kg")
+        g2.metric("Proyección según tu promedio",
+                  f"{peso_proy_promedio:.1f} kg",
+                  f"promedio {promedio_kcal:.0f} kcal/día")
+        g3.metric("Proyección según meta diaria",
+                  f"{peso_proy_meta:.1f} kg",
+                  f"meta {meta_diaria} kcal/día")
+        g4.metric("Brecha meta vs. promedio",
+                  f"{peso_proy_promedio - peso_meta:+.1f} kg",
+                  "positivo = aún por encima de meta",
+                  delta_color="inverse")
 
         st.markdown("")
-        tabla_comp = pd.DataFrame(
-            {
-                "Escenario": ["Promedio real observado", "Meta diaria configurada"],
-                "Déficit diario en kcal": [f"{deficit_real_medio:.0f}", f"{deficit_diario}"],
-                "Días restantes": [dias_restantes, dias_restantes],
-                "Pérdida estimada en kg": [
-                    f"{perdida_por_promedio:.2f}",
-                    f"{perdida_por_meta:.2f}",
-                ],
-                f"Peso al {fecha_cierre_corta} en kg": [
-                    f"{peso_proy_promedio:.1f}",
-                    f"{peso_proy_meta:.1f}",
-                ],
-                "Cumple meta": [
-                    "Sí" if peso_proy_promedio <= peso_meta else "No",
-                    "Sí" if peso_proy_meta <= peso_meta else "No",
-                ],
-            }
-        )
+        tabla_comp = pd.DataFrame({
+            "Escenario": ["Según tu promedio real", "Según meta diaria"],
+            "Déficit diario (kcal)": [f"{deficit_real_medio:.0f}", f"{deficit_diario}"],
+            "Días restantes": [dias_restantes, dias_restantes],
+            "Pérdida estimada (kg)": [f"{perdida_por_promedio:.2f}", f"{perdida_por_meta:.2f}"],
+            "Peso proyectado al 10/12 (kg)": [f"{peso_proy_promedio:.1f}", f"{peso_proy_meta:.1f}"],
+            "¿Llega a meta?": [
+                "Sí" if peso_proy_promedio <= peso_meta else "No",
+                "Sí" if peso_proy_meta <= peso_meta else "No",
+            ],
+        })
         st.dataframe(tabla_comp, use_container_width=True, hide_index=True)
 
         if peso_proy_promedio > peso_meta and deficit_real_medio > 0:
             kg_faltantes = ultimo["peso_kg"] - peso_meta
-            dias_necesarios = int(kg_faltantes * KCAL_POR_KG_GRASA / deficit_real_medio)
-            fecha_estimada = ultimo["fecha"] + timedelta(days=dias_necesarios)
+            dias_necesarios = kg_faltantes * KCAL_POR_KG_GRASA / deficit_real_medio
+            fecha_estimada = ultimo["fecha"] + timedelta(days=int(dias_necesarios))
             st.caption(
-                f"Al ritmo actual de {deficit_real_medio:.0f} kcal/día de déficit, "
+                f"Con tu déficit medio actual ({deficit_real_medio:.0f} kcal/día) "
                 f"alcanzarías {peso_meta:.1f} kg alrededor del "
-                f"{fecha_estimada.strftime('%d/%m/%Y')}."
+                f"{fecha_estimada.strftime('%d/%m/%Y')} "
+                f"({int(dias_necesarios)} días desde el último registro)."
             )
         elif peso_proy_promedio <= peso_meta:
             st.caption(
-                f"Con el déficit medio actual de {deficit_real_medio:.0f} kcal/día, "
-                f"alcanzarías {peso_meta:.1f} kg antes del cierre."
+                f"Con tu déficit medio actual ({deficit_real_medio:.0f} kcal/día) "
+                f"llegarías a {peso_meta:.1f} kg antes del cierre del periodo."
             )
     else:
-        st.info("Se requieren al menos 2 registros en el rango para proyectar.")
+        st.info("Se necesitan al menos 2 registros en el rango para calcular una proyección.")
 
-elif seccion == "Mantenimiento real":
-    st.subheader("Estimación de mantenimiento real")
-
-    st.markdown("#### Perfil antropométrico")
-    a1, a2, a3, a4 = st.columns(4)
-    with a1:
-        sexo = st.selectbox(
-            "Sexo",
-            ["Masculino", "Femenino"],
-            index=0 if cfg["sexo"] == "Masculino" else 1,
-            key="person_sexo",
-        )
-    with a2:
-        edad = st.number_input(
-            "Edad en años",
-            min_value=15,
-            max_value=100,
-            value=int(cfg["edad"]),
-            key="person_edad",
-        )
-    with a3:
-        altura_cm = st.number_input(
-            "Altura en cm",
-            min_value=100.0,
-            max_value=250.0,
-            value=float(cfg["altura_cm"]),
-            step=0.5,
-            key="person_altura",
-        )
-    with a4:
-        opciones_act = list(ACTIVIDAD_FACTORES.keys())
-        idx_act = opciones_act.index(cfg["actividad"]) if cfg["actividad"] in opciones_act else 2
-        actividad = st.selectbox(
-            "Nivel de actividad",
-            opciones_act,
-            index=idx_act,
-            key="person_actividad",
-        )
-
-    df_ord_full = df.sort_values("fecha")
-    peso_reciente = (
-        float(df_ord_full.iloc[-1]["peso_kg"])
-        if len(df_ord_full) > 0
-        else float(cfg["peso_meta"])
+# --- TAB 3: Mantenimiento real ---
+with tabs[3]:
+    st.subheader("Calculadora de mantenimiento · Mifflin–St Jeor")
+    st.markdown(
+        f"<div class='formula-card'><b>Metabolismo basal estimado:</b> {tmb_calculada:,.0f} kcal/día"
+        f"<br><b>Mantenimiento estimado (TDEE):</b> {mantenimiento_calculado:,.0f} kcal/día"
+        f"<br><span class='small-note'>Ecuación: 10 × peso + 6.25 × estatura − 5 × edad + constante "
+        f"(+5 hombre / −161 mujer). Después se multiplica por el factor de actividad.</span></div>",
+        unsafe_allow_html=True
     )
-
-    pc1, _ = st.columns([1, 2])
-    with pc1:
-        peso_bmr = st.number_input(
-            "Peso de referencia en kg",
-            min_value=30.0,
-            max_value=250.0,
-            step=0.1,
-            format="%.1f",
-            value=peso_reciente,
-            key="person_peso_bmr",
-            help="Toma el último peso registrado; podés modificarlo para simular otro escenario.",
-        )
-
-    cambios_ant = {}
-    if sexo != cfg["sexo"]:
-        cambios_ant["sexo"] = sexo
-    if edad != cfg["edad"]:
-        cambios_ant["edad"] = edad
-    if abs(altura_cm - cfg["altura_cm"]) > 1e-9:
-        cambios_ant["altura_cm"] = altura_cm
-    if actividad != cfg["actividad"]:
-        cambios_ant["actividad"] = actividad
-    if cambios_ant:
-        cfg.update(cambios_ant)
-        guardar_config(cfg)
-
-    if sexo == "Masculino":
-        bmr = 10 * peso_bmr + 6.25 * altura_cm - 5 * edad + 5
-    else:
-        bmr = 10 * peso_bmr + 6.25 * altura_cm - 5 * edad - 161
-    factor = ACTIVIDAD_FACTORES[actividad]
-    tdee = bmr * factor
-
-    st.markdown("#### Gasto energético teórico")
-    t1, t2, t3 = st.columns(3)
-    t1.metric("Metabolismo basal", f"{bmr:.0f} kcal", "ecuación Mifflin-St Jeor")
-    t2.metric("Factor de actividad", f"× {factor:.3f}", actividad.split(" · ")[0])
-    t3.metric("Gasto total estimado", f"{tdee:.0f} kcal", f"{tdee - mantenimiento:+.0f} vs asumido")
+    st.caption("Es una estimación inicial, no una medición directa. Contrástala con la tendencia de peso e ingesta durante varias semanas.")
+    st.divider()
+    st.subheader("Mantenimiento real estimado")
+    st.caption(
+        "Estimación de tu gasto energético diario real a partir de la evolución "
+        "del peso y de la ingesta registrada. Sirve para validar o corregir el "
+        "mantenimiento asumido en la barra lateral."
+    )
 
     usar_todos = st.checkbox(
-        "Incluir todo el historial disponible para el cálculo estadístico",
+        "Usar todos los registros disponibles (no solo el rango filtrado)",
         value=False,
+        help="Con pocos registros en el rango filtrado el estimador es ruidoso. "
+             "Marcá esta opción para usar todo el historial."
     )
+
     fuente = df if usar_todos else vista
-    df_w = fuente[["fecha", "peso_kg", "kcal_ingeridas"]].sort_values("fecha").reset_index(drop=True)
+    df_w = fuente[["fecha", "peso_kg", "kcal_ingeridas"]].copy()
+    df_w = df_w.sort_values("fecha").reset_index(drop=True)
     n_records = len(df_w)
     n_dias_unicos = df_w["fecha"].nunique() if n_records > 0 else 0
 
-    hay_suficiente = n_records >= 5 and n_dias_unicos >= 3
-    mantenimiento_est = None
-    mantenimiento_simple = None
-    rango_dias = 0
-    r2 = 0.0
-    slope = 0.0
-    avg_kcal = 0.0
-    confianza = "Sin datos"
-
-    if hay_suficiente:
+    if n_records < 5 or n_dias_unicos < 3:
+        st.warning(
+            f"Se necesitan al menos 5 registros en 3 días distintos para estimar. "
+            f"Actual: {n_records} registros, {n_dias_unicos} días distintos."
+        )
+    else:
         rango_dias = (df_w["fecha"].iloc[-1] - df_w["fecha"].iloc[0]).days
-        if rango_dias >= 5:
-            x = np.array([(d - df_w["fecha"].iloc[0]).days for d in df_w["fecha"]], dtype=float)
+
+        if rango_dias < 5:
+            st.warning(
+                f"El rango entre el primer y último registro es de {rango_dias} días. "
+                f"Con menos de 5 días la estimación no es confiable."
+            )
+        else:
+            x = np.array(
+                [(d - df_w["fecha"].iloc[0]).days for d in df_w["fecha"]],
+                dtype=float,
+            )
             y = df_w["peso_kg"].values.astype(float)
             avg_kcal = df_w["kcal_ingeridas"].mean()
+
             slope, intercept = np.polyfit(x, y, 1)
             mantenimiento_est = avg_kcal - slope * KCAL_POR_KG_GRASA
 
@@ -716,124 +502,102 @@ elif seccion == "Mantenimiento real":
             ss_tot = float(np.sum((y - y.mean()) ** 2))
             r2 = 1 - ss_res / ss_tot if ss_tot > 0 else 0.0
 
-            if r2 >= 0.5 and rango_dias >= 21 and n_records >= 10:
+            # Confianza: exige volumen mínimo de datos además del R²
+            if n_records < 5 or n_dias_unicos < 3:
+                confianza = "Insuficiente"
+            elif r2 >= 0.5 and rango_dias >= 21 and n_records >= 10:
                 confianza = "Alta"
             elif r2 >= 0.3 and rango_dias >= 14 and n_records >= 7:
                 confianza = "Media"
             else:
                 confianza = "Baja"
-        else:
-            hay_suficiente = False
 
-    st.divider()
-    st.markdown("#### Comparación de métodos")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Mantenimiento asumido", f"{mantenimiento} kcal",
+                      "referencia actual")
+            c2.metric("Estimado por regresión", f"{mantenimiento_est:.0f} kcal",
+                      f"{mantenimiento_est - mantenimiento:+.0f} vs. asumido")
+            c3.metric("Estimado simple (inicio-fin)", f"{mantenimiento_simple:.0f} kcal",
+                      f"{mantenimiento_simple - mantenimiento:+.0f} vs. asumido")
 
-    filas = [
-        {
-            "Método": "Mifflin-St Jeor por actividad",
-            "Valor en kcal/día": f"{tdee:.0f}",
-            "Diferencia vs asumido": f"{tdee - mantenimiento:+.0f}",
-            "Base": "Antropometría",
-        },
-        {
-            "Método": "Regresión lineal sobre registros",
-            "Valor en kcal/día": f"{mantenimiento_est:.0f}" if mantenimiento_est else "Sin datos",
-            "Diferencia vs asumido": f"{mantenimiento_est - mantenimiento:+.0f}" if mantenimiento_est else "Sin datos",
-            "Base": "Histórico",
-        },
-        {
-            "Método": "Diferencia inicio y fin",
-            "Valor en kcal/día": f"{mantenimiento_simple:.0f}" if mantenimiento_simple else "Sin datos",
-            "Diferencia vs asumido": f"{mantenimiento_simple - mantenimiento:+.0f}" if mantenimiento_simple else "Sin datos",
-            "Base": "Histórico",
-        },
-        {
-            "Método": "Mantenimiento configurado",
-            "Valor en kcal/día": f"{mantenimiento}",
-            "Diferencia vs asumido": "0",
-            "Base": "Referencia",
-        },
-    ]
-    st.dataframe(pd.DataFrame(filas), use_container_width=True, hide_index=True)
+            st.markdown("")
+            d1, d2, d3, d4 = st.columns(4)
+            d1.metric("Días del rango", f"{rango_dias}")
+            d2.metric("Registros", f"{n_records}")
+            d3.metric("Ingesta promedio", f"{avg_kcal:.0f} kcal")
+            d4.metric("Confianza", confianza, f"R² = {r2:.2f}")
 
-    if mantenimiento_est and abs(mantenimiento_est - tdee) < 150:
-        st.success("El gasto teórico y el estimado desde registros son consistentes.")
-    elif mantenimiento_est and abs(mantenimiento_est - tdee) > 400:
-        st.warning(
-            f"Existe una brecha de {abs(mantenimiento_est - tdee):.0f} kcal/día entre el gasto teórico "
-            f"y el estimado por registros. Revisá el registro de ingesta o el factor de actividad."
-        )
+            st.markdown("#### Tendencia observada")
+            t1, t2, t3 = st.columns(3)
+            t1.metric("Pendiente", f"{slope:+.3f} kg/día",
+                      f"{slope*7:+.2f} kg/semana")
+            t2.metric("Cambio total en el rango", f"{peso_f - peso_i:+.2f} kg")
+            fluctuacion = df_w["peso_kg"].diff().std()
+            t3.metric("Variación típica entre registros",
+                      f"{fluctuacion:.2f} kg" if pd.notna(fluctuacion) else "—",
+                      "ruido día a día")
 
-    st.divider()
-    st.markdown("#### Análisis estadístico de registros")
+            st.markdown("#### Peso real vs. tendencia ajustada")
+            chart_reg = df_w.set_index("fecha")[["peso_kg"]].copy()
+            chart_reg["tendencia"] = y_pred
+            st.line_chart(chart_reg)
 
-    if not hay_suficiente:
-        st.warning(
-            f"Se requieren al menos 5 registros distribuidos en 5 días calendario. "
-            f"Actual: {n_records} registros en {n_dias_unicos} días."
-        )
-    else:
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Amplitud del rango", f"{rango_dias} días")
-        c2.metric("Registros", f"{n_records}")
-        c3.metric("Ingesta media", f"{avg_kcal:.0f} kcal")
-        c4.metric("Fiabilidad", confianza, f"ajuste R² {r2:.2f}")
-
-        st.markdown("")
-        e1, e2, e3 = st.columns(3)
-        e1.metric("Tendencia diaria", f"{slope:+.3f} kg/día", f"{slope * 7:+.2f} kg/semana")
-        e2.metric(
-            "Variación neta",
-            f"{df_w['peso_kg'].iloc[-1] - df_w['peso_kg'].iloc[0]:+.2f} kg",
-        )
-        fluctuacion = df_w["peso_kg"].diff().std()
-        e3.metric(
-            "Volatilidad entre tomas",
-            f"{fluctuacion:.2f} kg" if pd.notna(fluctuacion) else "Sin datos",
-            "desviación diaria",
-        )
-
-        st.markdown("**Peso real y línea de tendencia**")
-        chart_reg = df_w.set_index("fecha")[["peso_kg"]].copy()
-        chart_reg["tendencia"] = y_pred
-        st.line_chart(chart_reg, color=["#111827", "#14533c"])
-
-        deficit_est = mantenimiento_est - meta_diaria
-        if deficit_est < 150:
-            st.info(
-                f"Con el mantenimiento estimado, tu meta de {meta_diaria} kcal deja un déficit "
-                f"reducido de {deficit_est:.0f} kcal/día."
-            )
-        elif deficit_est > 1000:
-            st.info(
-                f"Con el mantenimiento estimado, tu meta de {meta_diaria} kcal implica un déficit "
-                f"exigente de {deficit_est:.0f} kcal/día."
+            st.caption(
+                f"Cálculo por regresión lineal: mantenimiento = ingesta promedio − "
+                f"(pendiente × {KCAL_POR_KG_GRASA}). Con pendiente {slope:+.3f} kg/día "
+                f"e ingesta media {avg_kcal:.0f} kcal/día → "
+                f"{avg_kcal:.0f} − ({slope:+.3f} × {KCAL_POR_KG_GRASA}) ≈ "
+                f"{mantenimiento_est:.0f} kcal/día."
             )
 
-        if confianza == "Baja":
-            st.warning(
-                f"Fiabilidad baja con ajuste R² de {r2:.2f}. Acumulá al menos dos semanas "
-                f"de registros consistentes para estabilizar la estimación."
+            deficit_est = mantenimiento_est - meta_diaria
+            if deficit_est < 150:
+                st.info(
+                    f"Tu meta de {meta_diaria} kcal implica un déficit de apenas "
+                    f"{deficit_est:.0f} kcal/día según tu mantenimiento estimado. "
+                    f"Considerá revisar la meta o asumir una pérdida más lenta."
+                )
+            elif deficit_est > 1000:
+                st.info(
+                    f"Tu meta de {meta_diaria} kcal implica un déficit de "
+                    f"{deficit_est:.0f} kcal/día según tu mantenimiento estimado. "
+                    f"Puede ser difícil de sostener en el tiempo."
+                )
+
+            if confianza == "Baja":
+                st.warning(
+                    f"La confianza es baja (R² = {r2:.2f}, {rango_dias} días, "
+                    f"{n_records} registros). Acumulá más registros con ingesta "
+                    f"estable por 2–3 semanas para mejorar la estimación."
+                )
+
+            st.caption(
+                "Nota: la estimación asume que el cambio de peso es "
+                "predominantemente grasa. Variaciones por agua, glucógeno o "
+                "digestión pueden desviar el resultado. Si tu mantenimiento "
+                "estimado difiere mucho del asumido, actualizalo en la barra lateral."
             )
 
-elif seccion == "Evolución":
-    st.subheader("Evolución temporal")
+# --- TAB 4: Evolución ---
+with tabs[4]:
+    st.subheader("Evolución")
     if hay_datos:
-        st.markdown("**Peso en ayunas y línea objetivo**")
+        st.markdown("**Peso en ayunas (kg) con línea de meta**")
         chart_peso = vista.set_index("fecha")[["peso_kg"]].copy()
         chart_peso["meta"] = peso_meta
-        st.line_chart(chart_peso, color=["#111827", "#14533c"])
+        st.line_chart(chart_peso)
 
-        st.markdown("**Ingesta diaria frente a meta y mantenimiento**")
+        st.markdown("**Ingesta diaria vs meta**")
         chart_kcal = vista.set_index("fecha")[["kcal_ingeridas"]].copy()
         chart_kcal["meta"] = meta_diaria
         chart_kcal["mantenimiento"] = mantenimiento
-        st.line_chart(chart_kcal, color=["#111827", "#14533c", "#991b1b"])
+        st.line_chart(chart_kcal)
     else:
-        st.info("Sin datos disponibles en el rango seleccionado.")
+        st.info("Sin datos para graficar.")
 
-elif seccion == "Detalle":
-    st.subheader("Bitácora de registros")
+# --- TAB 5: Detalle ---
+with tabs[5]:
+    st.subheader("Detalle de registros")
     if hay_datos:
         tabla = vista.copy()
         tabla["fecha"] = tabla["fecha"].apply(lambda d: d.strftime("%d/%m/%Y"))
@@ -843,15 +607,13 @@ elif seccion == "Detalle":
         tabla["en_meta"] = tabla["kcal_ingeridas"].apply(
             lambda v: "Sí" if v <= meta_diaria else "No"
         )
-        tabla = tabla.rename(
-            columns={
-                "fecha": "Fecha",
-                "peso_kg": "Peso en kg",
-                "kcal_ingeridas": "Ingesta en kcal",
-                "deficit": "Déficit en kcal",
-                "en_meta": "Cumple meta",
-            }
-        )
+        tabla = tabla.rename(columns={
+            "fecha": "Fecha",
+            "peso_kg": "Peso (kg)",
+            "kcal_ingeridas": "Ingesta (kcal)",
+            "deficit": "Déficit (kcal)",
+            "en_meta": "En meta",
+        })
         st.dataframe(tabla, use_container_width=True, hide_index=True)
     else:
-        st.info("Sin registros en el rango seleccionado.")
+        st.info("Sin datos en el rango seleccionado.")
